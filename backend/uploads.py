@@ -33,4 +33,3 @@ def inspect_image_bytes(raw, mime, name):
     except Exception as error:
         raise ValueError(f"{name}：{error}") from error
     return {"name": name, "raw": raw, "mime": mime, "width": width, "height": height}
-
