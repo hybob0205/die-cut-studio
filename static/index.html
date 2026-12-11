@@ -1,0 +1,32 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>异形印刷工作台</title><link rel="stylesheet" href="/style.css"><script src="/support.js" defer></script><script src="/app.js" defer></script></head><body><main><header><h1>异形印刷工作台</h1><p>批量制作轮廓和印刷文件</p></header><section id="die-cut-quick" aria-label="批量快速描边">
+<form id="dc-quick-form" class="die-cut-form">
+<h3>上传拼好的图，一次描边 1–100 张</h3><p class="muted">支持单面或双面 · 不添加文字 · 原文件名下载。透明图直接处理；近似纯色背景会自动去除，请核对轮廓。</p>
+<label id="dc-quick-drop" class="dc-quick-drop">
+<input id="dc-quick-files" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-describedby="dc-quick-upload-help">
+<span class="dc-quick-upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m-4 4 4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg></span>
+<span class="dc-quick-drop-title">拖放图片到这里</span><span class="dc-quick-drop-subtitle">或 <span class="dc-quick-choose">选择文件</span></span>
+<span id="dc-quick-upload-help" class="dc-quick-drop-help">PNG、JPG、WebP · 最多 100 张 · 单张不超过 8 MB</span></label>
+<p id="dc-quick-status" role="status" aria-live="polite">等待添加图片（每张不超过 8 MB）。</p>
+<div id="dc-quick-queue" class="dc-quick-queue" hidden>
+  <div class="dc-quick-toolbar"><strong id="dc-quick-count"></strong><span id="dc-quick-selected" aria-live="polite"></span>
+    <div class="dc-quick-tools"><button type="button" class="button quiet" id="dc-quick-toggle" aria-controls="dc-quick-list" aria-pressed="false">收起预览</button><button type="button" class="button quiet" id="dc-quick-select-all">全选</button><button type="button" class="button quiet" id="dc-quick-invert">反选</button><button type="button" class="button quiet" id="dc-quick-remove-selected" disabled>删除所选</button></div>
+  </div><div id="dc-quick-list" class="dc-quick-list"></div>
+</div>
+<div class="dc-quick-settings-heading"><h3>描边设置</h3><span>统一应用到本批图片</span></div>
+<div class="fields">
+<label>排版方式<select name="sides"><option value="single">单面 · 仅正面</option><option value="blank" selected>双面 · 正面 + 空白背面（示例样式）</option><option value="mirror">双面 · 正面 + 镜像背面</option></select></label>
+<label>两片间距（px）<input name="gap" type="number" min="0" max="500" value="102" required></label>
+<label>主体最长边（英寸）<input name="inches" type="number" min="4" max="16" step="any" value="10" required></label>
+<label>分辨率（DPI）<select name="dpi"><option>150</option><option>300</option></select></label>
+<label>外扩（px）<input name="border" type="number" min="0" max="400" value="200" required></label>
+<label>轮廓平滑半径（px）<input name="smooth" type="number" min="0" max="100" value="6" required></label>
+<label>描边（px）<input name="stroke" type="number" min="0" max="20" value="6" required></label>
+<label>四周间隔（px）<input name="margin" type="number" min="0" max="500" value="50" required></label>
+<label>背景处理<select name="background"><option value="white">透明图直用 / 自动去除纯色背景</option><option value="alpha">只使用透明背景</option></select></label>
+<label>底部标签<select name="tab_enabled"><option value="false">无标签，不加矩形</option><option value="true" selected>预留空白矩形</option></select></label>
+<label>底部预留宽（px）<input name="tab_width" type="number" min="1" max="1000" value="570" required></label>
+<label>底部预留高（px）<input name="tab_height" type="number" min="1" max="500" value="190" required></label>
+</div><p class="muted">主体最长边按抠图主体计算；外扩和底部预留增加在主体外，画布自动调整；双面左右排列，间距从两片描边外缘计算。四周间隔从描边外缘计算。镜像背面的原图文字会反转。默认主体最长边 10 英寸 × 150 DPI，约 1500 px；底部预留高度按可见直边计算。下载图包含黑色描边，JPG 保持白底，PNG 保留透明背景。</p>
+<div class="dc-actions"><button type="submit" class="button primary" id="dc-quick-run">批量描边</button><button type="button" class="button quiet" id="dc-quick-clear">清空</button><button type="button" class="button quiet" id="dc-quick-download" disabled>打包下载原文件名</button></div>
+</form></section>
+</main></body></html>

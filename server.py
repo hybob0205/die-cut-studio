@@ -1,0 +1,81 @@
+"""Local-only, temporary file server for the extracted batch tool."""
+import argparse
+import json
+import mimetypes
+import secrets
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+from backend.die_cut_quick import execute, bundle
+from backend.uploads import inspect_upload
+
+ROOT=Path(__file__).resolve().parent
+TOKEN=secrets.token_urlsafe(32)
+
+class Store:
+    def __init__(self, root):
+        self.files=Path(root);self.lock=threading.Lock();self.items={}
+    def asset(self,user,key):
+        if key not in self.items:raise ValueError('图片不存在，请重新上传。')
+        return self.items[key]
+    def save_asset(self,owner,name,raw,kind='input',**kwargs):
+        key=secrets.token_hex(16);(self.files/key).write_bytes(raw)
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(raw)) as im:
+            asset={'id':key,'name':name,'width':im.width,'height':im.height,'kind':kind,'url':'/api/assets/'+key}
+        self.items[key]=asset;return asset
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def send(self,status,data,mime='application/json; charset=utf-8'):
+        stream=hasattr(data,'read')
+        if stream:data.seek(0,2);length=data.tell();data.seek(0)
+        else:
+            if not isinstance(data,bytes):data=json.dumps(data,ensure_ascii=False).encode()
+            length=len(data)
+        self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(length));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'");self.end_headers()
+        try:
+            if stream:
+                while chunk:=data.read(65536):self.wfile.write(chunk)
+            else:self.wfile.write(data)
+        except (BrokenPipeError,ConnectionResetError):pass
+    def valid_host(self):return self.headers.get('Host') in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}')
+    def do_GET(self):
+        if not self.valid_host():return self.send(403,{'error':'请使用本机地址访问。'})
+        path=urlsplit(self.path).path
+        if path=='/api/session':return self.send(200,{'csrf':TOKEN})
+        if path.startswith('/api/assets/'):
+            try:
+                item=store.asset({},path.rsplit('/',1)[-1]);raw=(store.files/item['id']).read_bytes()
+                return self.send(200,raw,mimetypes.guess_type(item['name'])[0] or 'application/octet-stream')
+            except (ValueError,OSError):return self.send(404,{'error':'图片不存在。'})
+        name={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/support.js':'support.js'}.get(path)
+        if not name:return self.send(404,{'error':'页面不存在。'})
+        return self.send(200,(ROOT/'static'/name).read_bytes(),(mimetypes.guess_type(name)[0] or 'text/plain')+'; charset=utf-8')
+    def do_POST(self):
+        if not self.valid_host() or self.headers.get('X-CSRF-Token')!=TOKEN:return self.send(403,{'error':'会话已失效，请刷新页面。'})
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if size<1 or size>12*1024*1024:raise ValueError('请求过大或为空。')
+            data=json.loads(self.rfile.read(size));path=urlsplit(self.path).path
+            if path=='/api/upload':
+                item=inspect_upload(data)
+                with store.lock:result=store.save_asset('',item['name'],item['raw'])
+            elif path=='/api/die-cut/quick':result=execute(store,{'id':''},data)
+            elif path=='/api/die-cut/quick-bundle':
+                with bundle(store,{'id':''},data) as archive:return self.send(200,archive,'application/zip')
+            else:return self.send(404,{'error':'接口不存在。'})
+            self.send(200,result)
+        except (ValueError,TypeError,KeyError,OSError) as e:self.send(400,{'error':str(e)})
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8796);args=parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='die-cut-') as folder:
+        store=Store(folder);server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler)
+        print(f'异形印刷工作台：http://127.0.0.1:{server.server_port}',flush=True)
+        try:server.serve_forever()
+        except KeyboardInterrupt:pass
+        finally:server.server_close()
