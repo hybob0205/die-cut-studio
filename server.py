@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from backend.die_cut_quick import execute, bundle
 from backend.uploads import inspect_upload
+from backend.products import Products
 
 ROOT=Path(__file__).resolve().parent
 TOKEN=secrets.token_urlsafe(32)
@@ -47,12 +48,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():return self.send(403,{'error':'请使用本机地址访问。'})
         path=urlsplit(self.path).path
         if path=='/api/session':return self.send(200,{'csrf':TOKEN})
+        if path=='/api/products':return self.send(200,{'items':products.list()})
+        if path.startswith('/api/products/'):
+            try:
+                parts=path.split('/');key=parts[3]
+                if len(parts)==4:return self.send(200,products.get(key))
+                if len(parts)==5 and parts[4]=='bundle':
+                    with products.bundle(key) as f:return self.send(200,f,'application/zip')
+                if len(parts)==5 and parts[4] in ('print.png','proof.png','cutline.svg'):
+                    return self.send(200,(products._dir(key)/parts[4]).read_bytes(),mimetypes.guess_type(parts[4])[0])
+            except (ValueError,OSError):return self.send(404,{'error':'成品不存在。'})
+            return self.send(404,{'error':'文件不存在。'})
         if path.startswith('/api/assets/'):
             try:
                 item=store.asset({},path.rsplit('/',1)[-1]);raw=(store.files/item['id']).read_bytes()
                 return self.send(200,raw,mimetypes.guess_type(item['name'])[0] or 'application/octet-stream')
             except (ValueError,OSError):return self.send(404,{'error':'图片不存在。'})
-        name={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/support.js':'support.js'}.get(path)
+        name={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/support.js':'support.js','/fine.js':'fine.js'}.get(path)
         if not name:return self.send(404,{'error':'页面不存在。'})
         return self.send(200,(ROOT/'static'/name).read_bytes(),(mimetypes.guess_type(name)[0] or 'text/plain')+'; charset=utf-8')
     def do_POST(self):
@@ -64,6 +76,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/upload':
                 item=inspect_upload(data)
                 with store.lock:result=store.save_asset('',item['name'],item['raw'])
+            elif path=='/api/products/create':result=products.create(store,data)
+            elif path=='/api/products/review':result=products.review(data)
+            elif path=='/api/products/restore':result={'images':products.restore_sources(store,data.get('id'))}
             elif path=='/api/die-cut/quick':result=execute(store,{'id':''},data)
             elif path=='/api/die-cut/quick-bundle':
                 with bundle(store,{'id':''},data) as archive:return self.send(200,archive,'application/zip')
@@ -72,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError,OSError) as e:self.send(400,{'error':str(e)})
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8796);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8796);parser.add_argument('--data',default=str(ROOT/'.data'));args=parser.parse_args();products=Products(args.data)
     with tempfile.TemporaryDirectory(prefix='die-cut-') as folder:
         store=Store(folder);server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler)
         print(f'异形印刷工作台：http://127.0.0.1:{server.server_port}',flush=True)

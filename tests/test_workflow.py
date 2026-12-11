@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 import zipfile
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -14,6 +15,7 @@ class Workflow(unittest.TestCase):
     def test_upload_render_and_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
             server.store=server.Store(directory)
+            server.products=server.Products(Path(directory)/'products')
             http=ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
             thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
             try:
@@ -35,6 +37,18 @@ class Workflow(unittest.TestCase):
                 status,raw=request('POST','/api/die-cut/quick-bundle',{'images':[result['output']['id']]});self.assertEqual(status,200)
                 with zipfile.ZipFile(io.BytesIO(raw)) as archive:self.assertEqual(archive.namelist(),[name])
                 self.assertEqual(request('POST','/api/die-cut/quick',{'image':source['id']},False)[0],403)
+                params={'long_edge_mm':100,'dpi':100,'sides':'blank','tab_width_mm':20,'tab_height_mm':10}
+                status,item=request('POST','/api/products/create',{'images':[source['id']],'parameters':params});self.assertEqual(status,200,item)
+                self.assertEqual(item['status'],'pending');self.assertEqual(request('GET','/api/products')[1]['items'][0]['id'],item['id'])
+                status,svg=request('GET','/api/products/'+item['id']+'/cutline.svg');self.assertEqual(status,200);self.assertIn(b'<svg',svg)
+                status,review=request('POST','/api/products/review',{'id':item['id'],'status':'needs_changes','note':'检查白边'});self.assertEqual(status,200);self.assertEqual(review['note'],'检查白边')
+                server.products=server.Products(Path(directory)/'products')
+                self.assertEqual(request('GET','/api/products/'+item['id'])[1]['status'],'needs_changes')
+                status,restored=request('POST','/api/products/restore',{'id':item['id']});self.assertEqual(status,200)
+                self.assertEqual((server.store.files/restored['images'][0]).read_bytes(),(server.products._dir(item['id'])/'source0').read_bytes())
+                status,raw=request('GET','/api/products/'+item['id']+'/bundle');self.assertEqual(status,200)
+                with zipfile.ZipFile(io.BytesIO(raw)) as z:self.assertIn('cutline.svg',z.namelist())
+                status,version=request('POST','/api/products/create',{'images':restored['images'],'parameters':params,'parentId':item['id']});self.assertEqual(status,200,version);self.assertEqual(version['version'],2)
             finally:http.shutdown();thread.join();http.server_close()
 
 if __name__=='__main__':unittest.main()
