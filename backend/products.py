@@ -5,6 +5,7 @@ import secrets
 import tempfile
 import time
 import zipfile
+import threading
 from pathlib import Path
 from PIL import Image, ImageCms
 from .delivery_workflows import _read, _srgb
@@ -13,7 +14,7 @@ from .die_cut_quick import white_background
 
 class Products:
     def __init__(self,root):
-        self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
+        self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.lock=threading.RLock()
     def _dir(self,key):
         if not isinstance(key,str) or len(key)!=32 or any(c not in '0123456789abcdef' for c in key):raise ValueError('成品编号无效。')
         path=self.root/key
@@ -36,7 +37,19 @@ class Products:
             if background=='solid':im=white_background(im)
             elif im.getchannel('A').getextrema()[0]==255:raise ValueError('图片不是透明图，请选择自动去除纯色背景。')
             images.append(im)
-        outputs,report=render(images,args)
+        artwork=body.get('artwork') or {}
+        if not isinstance(artwork,dict) or set(artwork)-{'polygon','lettering'}:raise ValueError('印字或选区参数无效。')
+        parent=body.get('parentId');old=self.get(parent) if parent else None
+        if old and old.get('order') and not body.get('orderId'):raise ValueError('此成品来自订单，请重新导入订单以校验后生成新版。')
+        order=None
+        if body.get('orderId'):
+            order=store.orders.get(body['orderId'])
+            if not order:raise ValueError('订单会话已失效，请重新导入订单。')
+            from .order_artwork import validate_order
+            provenance=store.cutouts.get(ids[0],{})
+            checked_ids=[provenance.get('source',ids[0])]+ids[1:]
+            validate_order(order,artwork,checked_ids,args,provenance)
+        outputs,report=render(images,args,artwork=artwork)
         key=secrets.token_hex(16);p=self.root/key;p.mkdir()
         try:
             profile=ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
@@ -44,8 +57,8 @@ class Products:
                 (p/f'source{index}').write_bytes((store.files/source['id']).read_bytes())
             for filename,(_,image) in zip(('print.png','proof.png'),outputs):image.save(p/filename,'PNG',dpi=(report['dpi'],)*2,icc_profile=profile)
             (p/'cutline.svg').write_text(report['cutlineSvg'])
-            parent=body.get('parentId');old=self.get(parent) if parent else None
-            record={'id':key,'title':sources[0]['name'],'created':time.time(),'status':'pending','note':'','version':old['version']+1 if old else 1,'parentId':parent,'parameters':args,'background':background,'report':report,'sourceIds':ids}
+            order_summary={k:order[k] for k in ('orderId','orderItemId','asin','quantity')} if order else None
+            record={'id':key,'title':sources[0]['name'],'created':time.time(),'status':'pending','note':'','reviews':[],'version':old['version']+1 if old else 1,'parentId':parent,'parameters':args,'background':background,'artwork':artwork,'order':order_summary,'report':report,'sourceIds':ids}
             (p/'record.json').write_text(json.dumps(record,ensure_ascii=False))
             return record
         except BaseException:
@@ -59,10 +72,14 @@ class Products:
             with store.lock:ids.append(store.save_asset('',record['title'],path.read_bytes())['id'])
         return ids
     def review(self,body):
-        p=self._dir(body.get('id'));record=self.get(body['id']);status=body.get('status');note=body.get('note','')
-        if status not in ('approved','needs_changes') or not isinstance(note,str) or len(note)>1000:raise ValueError('审核信息无效。')
-        if status=='needs_changes' and not note.strip():raise ValueError('请填写修改说明。')
-        record.update(status=status,note=note.strip());(p/'record.json').write_text(json.dumps(record,ensure_ascii=False));return record
+        with self.lock:
+            p=self._dir(body.get('id'));record=self.get(body['id']);status=body.get('status');note=body.get('note','')
+            if status not in ('approved','needs_changes') or not isinstance(note,str) or len(note)>1000:raise ValueError('审核信息无效。')
+            if status=='needs_changes' and not note.strip():raise ValueError('请填写修改说明。')
+            history=record.setdefault('reviews',[])
+            if not history and record.get('status')!='pending':history.append({'status':record['status'],'note':record.get('note',''),'created':record['created']})
+            history.append({'status':status,'note':note.strip(),'created':time.time()})
+            record.update(status=status,note=note.strip());tmp=p/'record.tmp';tmp.write_text(json.dumps(record,ensure_ascii=False));tmp.replace(p/'record.json');return record
     def bundle(self,key):
         p=self._dir(key);record=self.get(key);f=tempfile.TemporaryFile()
         with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED) as z:
