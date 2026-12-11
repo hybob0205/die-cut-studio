@@ -16,6 +16,7 @@ class Workflow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             server.store=server.Store(directory)
             server.products=server.Products(Path(directory)/'products')
+            server.models=server.ModelSettings(Path(directory)/'products')
             http=ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
             thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
             try:
@@ -27,6 +28,10 @@ class Workflow(unittest.TestCase):
                     conn.request(method,path,body,headers);resp=conn.getresponse();raw=resp.read();status=resp.status;mime=resp.getheader('Content-Type');conn.close()
                     return status,json.loads(raw) if mime.startswith('application/json') else raw
                 self.assertEqual(request('GET','/')[0],200)
+                status,profile=request('POST','/api/models/save',{'name':'测试','baseUrl':'https://example.com/v1','imageModel':'gpt-image-1','apiKey':'secret-fixture'});self.assertEqual(status,200,profile)
+                status,listing=request('GET','/api/models');self.assertEqual(status,200);self.assertNotIn('secret-fixture',json.dumps(listing));self.assertTrue(listing['models'][0]['hasKey'])
+                self.assertEqual(request('POST','/api/models/save',{'id':profile['id'],'name':'测试','baseUrl':'https://other.example/v1','imageModel':'gpt-image-1'})[0],400)
+                self.assertEqual(request('POST','/api/models/delete',{'id':profile['id']})[0],200)
                 image=Image.new('RGBA',(300,400));ImageDraw.Draw(image).ellipse((40,30,260,370),fill='red')
                 raw=io.BytesIO();image.save(raw,'PNG');raw_image=raw.getvalue();name='订单-10in.png'
                 status,source=request('POST','/api/upload',{'name':name,'data':'data:image/png;base64,'+base64.b64encode(raw.getvalue()).decode()});self.assertEqual(status,200)

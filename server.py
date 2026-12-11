@@ -15,6 +15,7 @@ from backend.products import Products
 from backend.die_cut import tab_guide
 from backend.delivery_workflows import _read, _srgb
 from backend.die_cut_quick import white_background
+from backend.model_settings import ModelSettings
 
 ROOT=Path(__file__).resolve().parent
 TOKEN=secrets.token_urlsafe(32)
@@ -69,6 +70,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,raw,mimetypes.guess_type(item['name'])[0] or 'application/octet-stream')
             except (ValueError,OSError):return self.send(404,{'error':'图片不存在。'})
         if path=='/api/fonts':return self.send(200,{'fonts':[p.stem for p in (ROOT/'fonts').glob('*.ttf')]})
+        if path=='/api/models':return self.send(200,{'models':models.list()})
         name={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/support.js':'support.js','/fine.js':'fine.js','/tab-picker.js':'tab-picker.js'}.get(path)
         if not name:return self.send(404,{'error':'页面不存在。'})
         return self.send(200,(ROOT/'static'/name).read_bytes(),(mimetypes.guess_type(name)[0] or 'text/plain')+'; charset=utf-8')
@@ -85,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/products/create':result=products.create(store,data)
             elif path=='/api/products/review':result=products.review(data)
             elif path=='/api/products/restore':result={'images':products.restore_sources(store,data.get('id'))}
+            elif path=='/api/models/save':result=models.save(data)
+            elif path=='/api/models/delete':result=models.delete(data.get('id'))
             elif path=='/api/orders/import':
                 from backend.amazon_custom import parse
                 raw=base64.b64decode(data.get('data',''),validate=True);order,blobs=parse(raw)
@@ -98,7 +102,8 @@ class Handler(BaseHTTPRequestHandler):
                 result=tab_guide(image,args)
             elif path=='/api/model/cutout':
                 from backend.model_cutout import run
-                result=run(store,data);store.cutouts[result['id']]={'source':data.get('image'),'scope':data.get('scope')}
+                profile=models.get(data['modelId']) if data.get('modelId') else None
+                result=run(store,data,profile);store.cutouts[result['id']]={'source':data.get('image'),'scope':data.get('scope')}
             elif path=='/api/die-cut/quick':result=execute(store,{'id':''},data)
             elif path=='/api/die-cut/quick-bundle':
                 with bundle(store,{'id':''},data) as archive:return self.send(200,archive,'application/zip')
@@ -107,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError,OSError) as e:self.send(400,{'error':str(e)})
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8796);parser.add_argument('--data',default=str(ROOT/'.data'));args=parser.parse_args();products=Products(args.data)
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8796);parser.add_argument('--data',default=str(ROOT/'.data'));args=parser.parse_args();products=Products(args.data);models=ModelSettings(args.data)
     with tempfile.TemporaryDirectory(prefix='die-cut-') as folder:
         store=Store(folder);server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler)
         print(f'异形印刷工作台：http://127.0.0.1:{server.server_port}',flush=True)
