@@ -88,6 +88,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/products/review':result=products.review(data)
             elif path=='/api/products/restore':result={'images':products.restore_sources(store,data.get('id'))}
             elif path=='/api/models/save':result=models.save(data)
+            elif path=='/api/models/discover':result=models.discover(data)
             elif path=='/api/models/delete':result=models.delete(data.get('id'))
             elif path=='/api/orders/import':
                 from backend.amazon_custom import parse
